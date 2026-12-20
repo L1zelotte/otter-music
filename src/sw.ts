@@ -1,7 +1,7 @@
 /// <reference lib="webworker" />
-import { precacheAndRoute } from "workbox-precaching";
-import { registerRoute } from "workbox-routing";
-import { NetworkFirst, CacheFirst } from "workbox-strategies";
+import { createHandlerBoundToURL, precacheAndRoute } from "workbox-precaching";
+import { NavigationRoute, registerRoute } from "workbox-routing";
+import { CacheFirst } from "workbox-strategies";
 import { ExpirationPlugin } from "workbox-expiration";
 import { CacheableResponsePlugin } from "workbox-cacheable-response";
 import { clientsClaim } from "workbox-core";
@@ -14,14 +14,20 @@ clientsClaim();
 
 precacheAndRoute(self.__WB_MANIFEST);
 
-registerRoute(
-  ({ request }) => request.mode === "navigate",
-  new NetworkFirst({
-    cacheName: "pages-cache",
-    networkTimeoutSeconds: 3,
-    plugins: [new ExpirationPlugin({ maxEntries: 10, maxAgeSeconds: 5 * 60 })],
-  })
-);
+// Keep the HTML entry and its hashed assets in the same precache manifest.
+// An independently cached page may point to chunks removed by a newer worker.
+// Vite's development worker has no precache manifest; leave dev HTML to Vite.
+if (import.meta.env.PROD) {
+  registerRoute(
+    new NavigationRoute(createHandlerBoundToURL("/index.html"), {
+      denylist: [
+        /^\/(?:api|assets|auth|health|music-api|podcast-api|proxy|sync|update)(?:[/?]|$)/,
+        // One startup retry must hit the network, not the same cached shell.
+        /[?&]__otter_startup_retry=1(?:&|$)/,
+      ],
+    })
+  );
+}
 
 registerRoute(
   ({ request }) => {

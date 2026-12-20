@@ -7,6 +7,72 @@
       content="width=device-width, initial-scale=1, maximum-scale=1, viewport-fit=cover"
     />
     <title>otter-music</title>
+    <script>
+      // A module load failure can leave React's root empty without a visible
+      // error. Revisit the current route at most once, even without storage.
+      (() => {
+        const retryParam = "__otter_startup_retry";
+        const url = new URL(location.href);
+        let retrying = false;
+        let startupStatus = "startup-timeout";
+        const root = () => document.getElementById("root");
+        const help = () => document.getElementById("startup-help");
+
+        function showHelpIfNeeded() {
+          const panel = help();
+          if (panel && !root()?.childElementCount) {
+            panel.dataset.startupStatus = startupStatus;
+            panel.hidden = false;
+            console.warn("[otter-startup]", startupStatus);
+          }
+        }
+
+        window.addEventListener("error", (event) => {
+          if (root()?.childElementCount) return;
+          const script = event.target;
+          if (!(script instanceof HTMLScriptElement) || script.type !== "module") {
+            if (event instanceof ErrorEvent) startupStatus = "startup-script-error";
+            return;
+          }
+          startupStatus = "startup-module-error";
+          if (!retrying && navigator.onLine && !url.searchParams.has(retryParam)) {
+            retrying = true;
+            url.searchParams.set(retryParam, "1");
+            location.replace(url.href);
+          } else {
+            showHelpIfNeeded();
+          }
+        }, true);
+        window.addEventListener("unhandledrejection", () => {
+          if (!root()?.childElementCount && startupStatus === "startup-timeout") {
+            startupStatus = "startup-promise-rejected";
+          }
+        });
+
+        const timer = setTimeout(showHelpIfNeeded, 12000);
+        document.addEventListener("DOMContentLoaded", () => {
+          const container = root();
+          document.getElementById("startup-reload")?.addEventListener("click", () => {
+            location.reload();
+          });
+          if (!container) return;
+          const observer = new MutationObserver(onMount);
+          function onMount() {
+            if (!container.childElementCount) return;
+            observer.disconnect();
+            clearTimeout(timer);
+            const panel = help();
+            if (panel) panel.hidden = true;
+            if (url.searchParams.has(retryParam)) {
+              url.searchParams.delete(retryParam);
+              history.replaceState(history.state, "", url.href);
+            }
+          }
+          observer.observe(container, { childList: true });
+          onMount();
+        }, { once: true });
+      })();
+    </script>
     <meta name="description" content="水獭音乐 - 开源免费音乐播放器" />
     <!-- 基础 OG：供微信/QQ 等不执行 JS 的爬虫抓取 -->
     <meta property="og:title" content="Otter Music" />
@@ -32,6 +98,10 @@
   </head>
   <body>
     <div id="root"></div>
+    <main id="startup-help" hidden>
+      <p>页面未能加载。请检查网络，然后重新载入。</p>
+      <button id="startup-reload" type="button">重新载入</button>
+    </main>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

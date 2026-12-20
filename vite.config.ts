@@ -135,7 +135,7 @@ export default defineConfig({
         type: "module",
       },
       injectManifest: {
-        globPatterns: ["**/*.{js,css,ico,png,svg,webp}"],
+        globPatterns: ["index.html", "**/*.{js,css,ico,png,svg,webp}"],
       },
     }),
     {
