@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { mapSearchAlbums, mapSearchArtists, search } from "./netease-api";
+import { getPlaylistDetail, getPlaylists, getToplist, mapSearchAlbums, mapSearchArtists, search, searchPlaylists } from "./netease-api";
 
 describe("mapSearchAlbums", () => {
   it("过滤无 id / 无 name 的行，并映射出 artistName", () => {
@@ -68,5 +68,41 @@ describe("production web song searching", () => {
       Response.json({ error: "source unavailable" }, { status: 502 })
     ));
     await expect(search("Hello")).rejects.toThrow("source unavailable");
+  });
+});
+
+describe("public Web catalog", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it("displays API-backed category, ranking, and search results without credentials", async () => {
+    vi.stubEnv("DEV", false);
+    const list = [{ id: 101, name: "Fixture playlist" }];
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ data: { code: 200, playlists: list } }))
+      .mockResolvedValueOnce(Response.json({ data: { code: 200, list } }))
+      .mockResolvedValueOnce(Response.json({ data: { code: 200, result: { playlists: list } } }))
+      .mockResolvedValueOnce(Response.json({ id: 101, name: "Fixture playlist", tracks: [{ id: 201 }] }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(getPlaylists("华语", "hot", 30, 0)).resolves.toMatchObject([{ id: "101", name: "Fixture playlist" }]);
+    await expect(getToplist()).resolves.toMatchObject([{ id: "101" }]);
+    await expect(searchPlaylists("华语")).resolves.toMatchObject([{ id: "101" }]);
+    await expect(getPlaylistDetail("neplaylist_101")).resolves.toMatchObject({ tracks: [{ id: 201 }] });
+    [
+      ["playlists", { cat: "华语", order: "hot", limit: 30, offset: 0 }],
+      ["toplist", {}],
+      ["search", { keyword: "华语", type: 1000, page: 1, limit: 30 }],
+      ["playlist", { playlistId: "101" }],
+    ].forEach(([path, body], i) => {
+      expect(fetchMock).toHaveBeenNthCalledWith(
+        i + 1,
+        `${window.location.origin}/music-api/netease/${path}`,
+        expect.objectContaining({ method: "POST", credentials: "omit", body: JSON.stringify(body) })
+      );
+    });
   });
 });

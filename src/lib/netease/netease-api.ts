@@ -206,7 +206,8 @@ async function requestWeapi<T = unknown>(
 
 async function fetchLocalApi<T>(
   endpoint: string,
-  body?: Record<string, unknown>
+  body?: Record<string, unknown>,
+  credentials: RequestCredentials = "include"
 ): Promise<T> {
   const localApiBase = getApiUrl();
   const url = endpoint.startsWith("http")
@@ -218,7 +219,7 @@ async function fetchLocalApi<T>(
     method: body ? "POST" : "GET",
     body: body ? JSON.stringify(body) : undefined,
     headers: body ? { "Content-Type": "application/json" } : undefined,
-    credentials: "include",
+    credentials,
     signal: controller.signal,
   }).finally(() => window.clearTimeout(timer));
   if (!res.ok) {
@@ -363,9 +364,21 @@ export const getRecommendPlaylists = async (
 
 export const getPlaylistDetail = (playlistId: string, cookie: string = "") => {
   const realId = playlistId.replace(/^(neplaylist_|ne_playlist_)/, "");
+  const publicWeb = !IS_NATIVE && !import.meta.env.DEV && !cookie;
   return cachedFetch<PlaylistDetail>(
-    `netease:playlist:${playlistId}`,
+    publicWeb ? `netease:public-playlist:${realId}` : `netease:playlist:${playlistId}`,
     async () => {
+      if (publicWeb) {
+        const playlist = await fetchLocalApi<PlaylistDetail>(
+          "/music-api/netease/playlist",
+          { playlistId: realId },
+          "omit"
+        );
+        if (!Array.isArray(playlist?.tracks)) {
+          throw new Error("Invalid NetEase playlist response");
+        }
+        return playlist;
+      }
       const finalCookie = resolveRequestCookie(cookie);
       const res = await requestWeapi<{
         playlist: PlaylistDetail & { trackIds: { id: number }[] };
@@ -462,13 +475,14 @@ export async function search(
 ) {
   // Public song search in a Pages build uses the existing same-origin
   // Function. A direct browser request with custom headers requires CORS.
-  if (!IS_NATIVE && !import.meta.env.DEV && type === 1) {
+  if (!IS_NATIVE && !import.meta.env.DEV && (type === 1 || (type === 1000 && !cookie))) {
     const result = await fetchLocalApi<WrappedNeteaseResponse<NeteaseSearchPayload>>(
       "/music-api/netease/search",
-      { keyword, type, page, limit }
+      { keyword, type, page, limit },
+      type === 1000 ? "omit" : "include"
     );
     if (result.data?.code !== 200 || !result.data.result) {
-      throw new Error("Invalid NetEase song search response");
+      throw new Error("Invalid NetEase search response");
     }
     return result;
   }
@@ -553,7 +567,8 @@ export async function searchPlaylists(
   limit: number = 30,
   cookie: string = ""
 ): Promise<MarketPlaylist[]> {
-  const finalCookie = resolveRequestCookie(cookie);
+  const publicWeb = !IS_NATIVE && !import.meta.env.DEV && !cookie;
+  const finalCookie = publicWeb ? "" : resolveRequestCookie(cookie);
   const res = await search(keyword, 1000, page, limit, finalCookie);
   return (
     (res.data?.result as { playlists?: UserPlaylist[] } | undefined)
@@ -605,6 +620,14 @@ export const getToplist = async (
   const res = await cachedFetch<MarketPlaylist[]>(
     `netease:v2:toplist:${finalCookie.slice(-16)}`,
     async () => {
+      if (!IS_NATIVE && !import.meta.env.DEV && !cookie) {
+        const r = await fetchLocalApi<WrappedNeteaseResponse<{ list: Toplist[] }>>(
+          "/music-api/netease/toplist",
+          {},
+          "omit"
+        );
+        return r.data.list.map(toMarketPlaylistFromToplist);
+      }
       const r = await requestWeapi<{ list: Toplist[] }>(
         `${BASE_URL}/weapi/toplist/detail`,
         {},
@@ -847,6 +870,14 @@ export const getPlaylists = (
   cachedFetch(
     `netease:playlists:${cat}:${order}:${limit}:${offset}`,
     async () => {
+      if (!IS_NATIVE && !import.meta.env.DEV && !cookie) {
+        const res = await fetchLocalApi<WrappedNeteaseResponse<{ playlists: UserPlaylist[] }>>(
+          "/music-api/netease/playlists",
+          { cat, order, limit, offset },
+          "omit"
+        );
+        return res.data.playlists.map(toMarketPlaylistFromUserPlaylist);
+      }
       const finalCookie = resolveRequestCookie(cookie);
       const res = await requestWeapi<{ playlists: UserPlaylist[] }>(
         `${BASE_URL}/weapi/playlist/list`,
