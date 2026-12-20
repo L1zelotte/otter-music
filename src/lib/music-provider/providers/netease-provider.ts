@@ -1,5 +1,7 @@
 import {
   getArtist,
+  getSongUrl,
+  getPlayableWebNeteaseUrl,
   getAlbum,
   getSongDetail,
   getMusicComments,
@@ -14,12 +16,13 @@ import {
   SearchIntent,
 } from "@/types/music";
 import { BaseMusicProvider } from "../base-provider";
+import { IS_NATIVE } from "@/lib/api/config";
 import { logger } from "@/lib/logger";
 
 export class NeteaseProvider extends BaseMusicProvider {
   source = "netease" as const;
 
-  // --- 核心能力：搜索/歌词/图片走官方API，音频URL继续走GD API ---
+  // --- Web search and streaming use the same NetEase service ---
 
   async search(
     query: string,
@@ -40,6 +43,11 @@ export class NeteaseProvider extends BaseMusicProvider {
         res.data.result.hasMore ??
         (res.data.result.songCount || 0) > page * count,
     };
+  }
+
+  async getUrl(track: MusicTrack, br: number = 192): Promise<string | null> {
+    if (IS_NATIVE || import.meta.env.DEV) return super.getUrl(track, br);
+    return getPlayableWebNeteaseUrl(await getSongUrl(track.id, br * 1000));
   }
 
   async getPic(track: MusicTrack, size: number = 800): Promise<string | null> {

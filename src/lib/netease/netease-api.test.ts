@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { getPlaylistDetail, getPlaylists, getToplist, mapSearchAlbums, mapSearchArtists, search, searchPlaylists } from "./netease-api";
+import { getPlayableWebNeteaseUrl, getSongUrl, getPlaylistDetail, getPlaylists, getToplist, mapSearchAlbums, mapSearchArtists, search, searchPlaylists } from "./netease-api";
 
 describe("mapSearchAlbums", () => {
   it("过滤无 id / 无 name 的行，并映射出 artistName", () => {
@@ -132,5 +132,38 @@ describe("public Web catalog", () => {
       2, "https://catalog.example/music-api/netease/playlists",
       expect.objectContaining({ credentials: "omit" })
     );
+  });
+});
+
+
+describe("Web NetEase playback", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    vi.unstubAllGlobals();
+    localStorage.clear();
+  });
+
+  it("uses only this origin even when another backend is saved and a user has signed in", async () => {
+    vi.stubEnv("DEV", false);
+    localStorage.setItem("otter_custom_api_url", JSON.stringify("https://other.example"));
+    const fetchMock = vi.fn().mockResolvedValue(
+      Response.json({ data: { data: [{ url: "http://media.example/free.mp3" }] } })
+    );
+    vi.stubGlobal("fetch", fetchMock);
+    expect(getPlayableWebNeteaseUrl(await getSongUrl("netrack_123", 128000, "MUSIC_U=test-only")))
+      .toBe("https://media.example/free.mp3");
+    expect(fetchMock).toHaveBeenCalledExactlyOnceWith(
+      `${window.location.origin}/music-api/netease/song-url`,
+      expect.objectContaining({
+        credentials: "omit", redirect: "error", cache: "no-store",
+        body: JSON.stringify({ id: "123", br: 128000, cookie: "MUSIC_U=test-only" }),
+      })
+    );
+  });
+
+  it("does not present restricted previews or missing streams as full tracks", () => {
+    const row = { url: "https://media.example/preview.mp3", br: 128000, size: 1024 };
+    expect(getPlayableWebNeteaseUrl({ data: { data: [{ ...row, freeTrialInfo: { start: 0, end: 30 } }] } })).toBeNull();
+    expect(getPlayableWebNeteaseUrl({ data: { data: [{ ...row, url: null }] } })).toBeNull();
   });
 });

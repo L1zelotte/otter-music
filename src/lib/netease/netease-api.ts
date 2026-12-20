@@ -207,11 +207,12 @@ async function requestWeapi<T = unknown>(
 async function fetchLocalApi<T>(
   endpoint: string,
   body?: Record<string, unknown>,
-  credentials: RequestCredentials = "include"
+  credentials: RequestCredentials = "include",
+  sameOriginOnly = false
 ): Promise<T> {
   const apiBase = getApiUrl();
   const isPublicCatalog = credentials === "omit" && !endpoint.startsWith("http");
-  const localApiBase = isPublicCatalog ? window.location.origin : apiBase;
+  const localApiBase = isPublicCatalog || sameOriginOnly ? window.location.origin : apiBase;
   const url = endpoint.startsWith("http") ? endpoint : `${localApiBase}${endpoint}`;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), NETWORK_TIMEOUT_MS);
@@ -220,6 +221,7 @@ async function fetchLocalApi<T>(
     body: body ? JSON.stringify(body) : undefined,
     headers: body ? { "Content-Type": "application/json" } : undefined,
     credentials,
+    ...(sameOriginOnly ? { redirect: "error", cache: "no-store" } as const : {}),
     signal: controller.signal,
   });
   const res = await (async () => {
@@ -228,7 +230,7 @@ async function fetchLocalApi<T>(
     // A static-only deployment can still use its configured API.
     const missingLocalFunction = local.status === 404 || local.status === 405 ||
       (local.ok && local.headers.get("Content-Type")?.includes("text/html"));
-    return isPublicCatalog && missingLocalFunction && apiBase !== localApiBase
+    return !sameOriginOnly && isPublicCatalog && missingLocalFunction && apiBase !== localApiBase
       ? request(`${apiBase}${endpoint}`)
       : local;
   })().finally(() => window.clearTimeout(timer));
@@ -250,16 +252,42 @@ const LEVEL_MAP: Record<number, string> = {
   999000: "lossless",
 };
 
+type NeteasePlaybackData = {
+  data: { url: string | null; br: number; size: number; freeTrialInfo?: unknown }[];
+};
+
+export function getPlayableWebNeteaseUrl(
+  result: WrappedNeteaseResponse<NeteasePlaybackData>
+): string | null {
+  const stream = result.data?.data?.[0];
+  // The provider may return a trial URL with separate playback restrictions.
+  // Do not treat it as a full stream.
+  if (!stream?.url || stream.freeTrialInfo != null) return null;
+  try {
+    const url = new URL(stream.url);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    url.protocol = "https:";
+    return url.href;
+  } catch {
+    return null;
+  }
+}
+
 export async function getSongUrl(
   id: string,
   br: number = 999000,
   cookie: string = ""
-): Promise<
-  WrappedNeteaseResponse<{
-    data: { url: string; br: number; size: number; freeTrialInfo?: unknown }[];
-  }>
-> {
+): Promise<WrappedNeteaseResponse<NeteasePlaybackData>> {
   const realId = id.replace(/^(netrack_|ne_track_)/, "");
+  if (!IS_NATIVE && !import.meta.env.DEV) {
+    const accountCookie = (cookie || getStoredCookie()).trim();
+    return fetchLocalApi<WrappedNeteaseResponse<NeteasePlaybackData>>(
+      "/music-api/netease/song-url",
+      { id: realId, br, ...(accountCookie ? { cookie: accountCookie } : {}) },
+      "omit",
+      true
+    );
+  }
   const finalCookie = resolveRequestCookie(cookie);
   const level = LEVEL_MAP[br] || "standard";
 

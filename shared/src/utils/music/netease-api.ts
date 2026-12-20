@@ -72,19 +72,19 @@ function buildCookie(rawCookie: string = ""): string {
 async function requestWeapi<T = any>(
   url: string,
   data: any,
-  cookie: string = ""
+  cookie: string = "",
+  options?: { useRegionalHeaders?: boolean }
 ) {
   const encData = await weapi(data);
   const params = new URLSearchParams(encData as any).toString();
-  const fakeIp = getRandomDomesticIp();
+  const ip = options?.useRegionalHeaders === false ? null : getRandomDomesticIp();
 
   const headers: Record<string, string> = {
     "Content-Type": "application/x-www-form-urlencoded",
     "User-Agent": PC_USER_AGENT,
     Referer: BASE_URL,
     Origin: BASE_URL,
-    "X-Real-IP": fakeIp,
-    "X-Forwarded-For": fakeIp,
+    ...(ip ? { "X-Real-IP": ip, "X-Forwarded-For": ip } : {}),
     Cookie: buildCookie(cookie),
   };
 

@@ -7,6 +7,7 @@ import {
 } from "@/types/music";
 import {
   getSongUrl,
+  getPlayableWebNeteaseUrl,
   getLyric,
   getSongDetail,
   search as neteaseSearch,
@@ -16,6 +17,7 @@ import {
   getMusicComments,
 } from "@/lib/netease/netease-api";
 import { forceHttps } from "@otter-music/shared";
+import { IS_NATIVE } from "@/lib/api/config";
 import { logger } from "@/lib/logger";
 
 export class NeteaseApiProvider implements IMusicProvider {
@@ -42,9 +44,12 @@ export class NeteaseApiProvider implements IMusicProvider {
   }
 
   async getUrl(track: MusicTrack, br: number = 192): Promise<string | null> {
+    if (!IS_NATIVE && !import.meta.env.DEV) {
+      return getPlayableWebNeteaseUrl(await getSongUrl(track.id, br * 1000));
+    }
     try {
       const res = await getSongUrl(track.id, br * 1000);
-      return forceHttps(res.data?.data?.[0]?.url) || null;
+      return forceHttps(res.data?.data?.[0]?.url ?? undefined) || null;
     } catch (e) {
       logger.error("NeteaseProvider", "NeteaseProvider getUrl failed:", e);
       return null;

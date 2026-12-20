@@ -25,7 +25,7 @@ import type {
  * ========================================================= */
 
 /**
- * 获取歌曲播放 URL (核心：EAPI/WEAPI 双轨降级)
+ * 获取歌曲播放 URL
  */
 export async function getSongUrl(
   id: string,
@@ -44,7 +44,8 @@ export async function getSongUrl(
   return requestWeapi<{ data: { url: string; br: number; size: number }[] }>(
     `${BASE_URL}/weapi/song/enhance/player/url/v1`,
     weapiData,
-    cookie
+    cookie,
+    { useRegionalHeaders: false }
   );
 }
 

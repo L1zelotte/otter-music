@@ -11,6 +11,7 @@ import { cachedFetch } from "@/lib/utils/cache";
 import { searchSuggest } from "@/lib/netease/netease-api";
 import { MusicProviderFactory, isAbort } from "./music-provider";
 import { logger } from "@/lib/logger";
+import { IS_NATIVE } from "@/lib/api/config";
 
 // const TTL_SHORT = 60 * 60 * 1000; // 60 minutes
 const TTL_LONG = 7 * 24 * 60 * 60 * 1000; // 7 days
@@ -132,23 +133,23 @@ export const musicApi = {
     if (idOrUrl.startsWith("http")) return idOrUrl;
     const key = `url:${source}:${idOrUrl}:${br}`;
 
-    return cachedFetch<string | null>(
-      key,
-      async () => {
-        try {
-          const track = { id: idOrUrl, url_id: idOrUrl, source } as MusicTrack;
-          return await MusicProviderFactory.getProvider(source).getUrl(
-            track,
-            br
-          );
-        } catch (e) {
-          logger.error("music-api", "getUrl failed", e);
-          return null;
-        }
-      },
-      TTL_URL,
-      options?.forceRefresh
-    );
+    const track = { id: idOrUrl, url_id: idOrUrl, source } as MusicTrack;
+    const fetchUrl = () => MusicProviderFactory.getProvider(source).getUrl(track, br);
+
+    // An account-bound playback URL should not be reused from persistent
+    // storage (including links produced by previous versions or logins).
+    if (!IS_NATIVE && !import.meta.env.DEV && (source === "netease" || source === "_netease")) {
+      return fetchUrl();
+    }
+    const resolveUrl = async () => {
+      try {
+        return await fetchUrl();
+      } catch (e) {
+        logger.error("music-api", "getUrl failed", e);
+        return null;
+      }
+    };
+    return cachedFetch<string | null>(key, resolveUrl, TTL_URL, options?.forceRefresh);
   },
 
   /* ---------------- 封面 ---------------- */

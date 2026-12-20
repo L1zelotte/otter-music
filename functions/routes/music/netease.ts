@@ -128,18 +128,25 @@ neteaseRoutes.post("/playlist", async (c) => {
 });
 
 neteaseRoutes.post("/song-url", async (c) => {
-  const { id, br, cookie } = await c.req.json<{
-    id: string;
-    br?: number;
-    cookie?: string;
-  }>();
-  if (!id) return c.json({ error: "ID required" }, 400);
-
+  c.header("Cache-Control", "private, no-store");
+  if (c.req.header("Origin") && c.req.header("Origin") !== new URL(c.req.url).origin) {
+    return c.json({ error: "Same-origin playback only" }, 403);
+  }
+  const body = await c.req.json<{ id?: string; br?: number; cookie?: string }>()
+    .catch(() => null);
+  if (!body || typeof body.id !== "string" || !/^\d+$/.test(body.id)) {
+    return c.json({ error: "Invalid track ID" }, 400);
+  }
   try {
-    const res = await getSongUrl(id, br ?? 999000, cookie || "");
-    return c.json(res);
-  } catch (e: any) {
-    return c.json({ error: e.message }, 500);
+    const { data } = await getSongUrl(
+      body.id,
+      typeof body.br === "number" ? body.br : 128000,
+      typeof body.cookie === "string" ? body.cookie : ""
+    );
+    // Do not send upstream cookies back to the browser or cache playback URLs.
+    return c.json({ data });
+  } catch {
+    return c.json({ error: "NetEase playback service unavailable" }, 502);
   }
 });
 

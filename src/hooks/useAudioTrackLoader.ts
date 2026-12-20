@@ -344,7 +344,9 @@ export function useAudioTrackLoader(
           toast.error(
             (err as Error)?.name === "NotAllowedError"
               ? "浏览器阻止了播放，请点击播放重试。"
-              : "当前音源暂不可播放。请点播放重试，或选择其他可用音源。",
+              : errorMsg === "EMPTY_URL" && (source === "_netease" || source === "netease")
+                ? "网易云未提供可播放的完整音频。若这首歌需要会员，请用有权限的账号登录。"
+                : "当前音源暂不可播放。请点播放重试，或选择其他可用音源。",
             { id: "web-playback-failed" }
           );
           return;
