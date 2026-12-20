@@ -27,18 +27,33 @@ export class AggregateProvider implements IMusicProvider {
   ): Promise<SearchPageResult<MusicTrack>> {
     const aggregatedSources = this.getSources();
 
-    const results = await Promise.all(
-      aggregatedSources.map((s) => {
-        try {
-          return this.resolver(s).search(query, page, count, signal, intent);
-        } catch (e) {
-          logger.warn("AggregateProvider", `Search failed for ${s}`, e);
-          return Promise.resolve({ items: [], hasMore: false });
-        }
-      })
+    if (signal?.aborted) {
+      throw new DOMException("The operation was aborted.", "AbortError");
+    }
+
+    const settled = await Promise.allSettled(
+      aggregatedSources.map(async (source) =>
+        this.resolver(source).search(query, page, count, signal, intent)
+      )
     );
 
-    if (signal?.aborted) return { items: [], hasMore: false };
+    if (signal?.aborted) {
+      throw new DOMException("The operation was aborted.", "AbortError");
+    }
+
+    const results = settled.flatMap((result, i) => {
+      if (result.status === "fulfilled") return [result.value];
+      logger.warn(
+        "AggregateProvider",
+        `Search failed for ${aggregatedSources[i]}`,
+        result.reason
+      );
+      return [];
+    });
+
+    if (settled.length > 0 && results.length === 0) {
+      throw new Error("All enabled music sources failed to respond");
+    }
 
     const merged = mergeAndSortTracks(
       results.flatMap((r) => r.items),
@@ -47,7 +62,7 @@ export class AggregateProvider implements IMusicProvider {
 
     return {
       items: merged,
-      hasMore: results.every((r) => r.hasMore),
+      hasMore: results.some((r) => r.hasMore),
     };
   }
 

@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_MUSIC_API_URL,
   getApiUrl,
@@ -8,6 +8,7 @@ import {
   markMusicApiUrlSuccess,
   unwrap,
   setMusicApiUrls,
+  setCustomApiUrl,
 } from "./config";
 
 describe("music api route policy", () => {
@@ -75,5 +76,30 @@ describe("music api default route policy", () => {
       "https://custom-primary.test/api.php",
       DEFAULT_MUSIC_API_URL,
     ]);
+  });
+});
+
+describe("backend origin", () => {
+  beforeEach(() => localStorage.clear());
+  afterEach(() => vi.unstubAllEnvs());
+
+  it("uses the site's own Functions in a production browser", () => {
+    vi.stubEnv("DEV", false);
+    expect(getApiUrl()).toBe(window.location.origin);
+    expect(getMusicApiUrls()).toEqual([
+      DEFAULT_MUSIC_API_URL,
+      `${window.location.origin}/music-api`,
+    ]);
+  });
+
+  it("keeps an explicitly configured backend", () => {
+    vi.stubEnv("DEV", false);
+    setCustomApiUrl("https://music-backend.test");
+    expect(getApiUrl()).toBe("https://music-backend.test");
+  });
+
+  it("preserves the backend default on the Vite development server", () => {
+    vi.stubEnv("DEV", true);
+    expect(getApiUrl()).toBe("https://otter-music.pages.dev");
   });
 });

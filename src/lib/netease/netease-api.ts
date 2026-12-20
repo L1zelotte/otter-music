@@ -442,6 +442,17 @@ async function getTracksDetail(trackIds: number[], cookie: string = "") {
   return result;
 }
 
+type NeteaseSearchPayload = {
+  result: {
+    songs?: NeteaseSong[];
+    albums?: RawSearchAlbum[];
+    artists?: RawSearchArtist[];
+    songCount?: number;
+    hasMore?: boolean;
+  };
+  code: number;
+};
+
 export async function search(
   keyword: string,
   type: number = 1,
@@ -449,6 +460,19 @@ export async function search(
   limit: number = 20,
   cookie: string = ""
 ) {
+  // Public song search in a Pages build uses the existing same-origin
+  // Function. A direct browser request with custom headers requires CORS.
+  if (!IS_NATIVE && !import.meta.env.DEV && type === 1) {
+    const result = await fetchLocalApi<WrappedNeteaseResponse<NeteaseSearchPayload>>(
+      "/music-api/netease/search",
+      { keyword, type, page, limit }
+    );
+    if (result.data?.code !== 200 || !result.data.result) {
+      throw new Error("Invalid NetEase song search response");
+    }
+    return result;
+  }
+
   const finalCookie = resolveRequestCookie(cookie);
   const headers = buildHeaders(
     finalCookie,
@@ -467,18 +491,7 @@ export async function search(
     headers,
     body: params.toString(),
   });
-  return {
-    data: data as {
-      result: {
-        songs?: NeteaseSong[];
-        albums?: RawSearchAlbum[];
-        artists?: RawSearchArtist[];
-        songCount?: number;
-        hasMore?: boolean;
-      };
-      code: number;
-    },
-  };
+  return { data: data as NeteaseSearchPayload };
 }
 
 /** 网易云搜索：专辑（type=10）结果条目 */

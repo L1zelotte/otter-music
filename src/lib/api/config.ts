@@ -3,7 +3,17 @@ import type { ApiResponse } from "@otter-music/shared";
 
 export const IS_NATIVE = Capacitor.isNativePlatform();
 
-const getDefaultApiUrl = () => "https://otter-music.pages.dev";
+const PUBLIC_API_URL = "https://otter-music.pages.dev";
+
+const getDefaultApiUrl = () => {
+  // Pages deploys the web UI and Functions together. The native shell and
+  // Vite dev server do not serve those Functions.
+  if (!IS_NATIVE && !import.meta.env.DEV && typeof window !== "undefined") {
+    const { origin, protocol } = window.location;
+    if (protocol === "http:" || protocol === "https:") return origin;
+  }
+  return PUBLIC_API_URL;
+};
 
 const STORAGE_KEY_CUSTOM_API_URL = "otter_custom_api_url";
 
