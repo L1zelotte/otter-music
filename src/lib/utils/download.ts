@@ -82,6 +82,7 @@ async function performDownloadOne(
   toastId?: string,
   opts?: PerformDownloadOpts
 ): Promise<void> {
+  if (track.source === "audius") throw new Error("Audius 仅支持在线播放");
   const isNative = IS_NATIVE;
   const br = parseInt(useMusicStore.getState().downloadQuality) || 320;
 
@@ -174,11 +175,13 @@ export async function downloadMusicTrack(track: MusicTrack, br = 192) {
  * 批量下载
  */
 export async function downloadMusicTrackBatch(tracks: MusicTrack[], br = 192) {
-  const validTracks = tracks.filter((t) => t.source !== "local");
+  const validTracks = tracks.filter((t) => t.source !== "local" && t.source !== "audius");
   const total = validTracks.length;
 
   if (!total) {
-    return toastUtils.info("所选曲目无需下载");
+    return toastUtils.info(tracks.some((t) => t.source === "audius")
+      ? "Audius 仅支持在线播放"
+      : "所选曲目无需下载");
   }
 
   let done = 0;

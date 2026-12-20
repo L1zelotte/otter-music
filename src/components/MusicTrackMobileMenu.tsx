@@ -321,7 +321,7 @@ export function MusicTrackMobileMenu({
                 {isFavorite ? "取消喜欢" : "喜欢"}
               </ActionButton>
             )}
-            {onDownload && (
+            {onDownload && track.source !== "audius" && (
               <ActionButton
                 icon={Download}
                 onClick={() => {

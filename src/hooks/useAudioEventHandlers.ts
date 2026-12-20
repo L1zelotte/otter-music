@@ -167,6 +167,7 @@ export function useAudioEventHandlers(
           // 记录远程流媒体缓存
           if (
             track.source !== "local" &&
+            track.source !== "audius" &&
             audio.src &&
             !/^(blob|capacitor):/.test(audio.src)
           ) {

@@ -39,6 +39,7 @@ export const searchOptions: Record<string, string> = {
   qq: "QQ音乐",
   higequ: "Higequ",
   jamendo: "Jamendo",
+  audius: "Audius",
 };
 
 export const sourceLabels: Record<string, string> = {
@@ -51,6 +52,7 @@ export const sourceLabels: Record<string, string> = {
   qq: "QQ",
   higequ: "Higequ",
   jamendo: "Jamendo",
+  audius: "Audius",
   alist: "Alist",
 };
 
@@ -96,6 +98,7 @@ export const aggregatedSourceOptions: {
     label: "Jamendo",
     description: "国外独立音乐人授权平台",
   },
+  { value: "audius", label: "Audius", description: "独立音乐平台，仅公开在线播放" },
 ];
 
 export const sourceBadgeStyles: Record<string, string> = {
@@ -114,6 +117,7 @@ export const sourceBadgeStyles: Record<string, string> = {
     "text-violet-500/70 border-violet-500/20 bg-violet-500/5 hover:bg-violet-500/10",
   jamendo:
     "text-[#d84868]/70 border-[#d84868]/20 bg-[#d84868]/5 hover:bg-[#d84868]/10",
+  audius: "text-indigo-500/70 border-indigo-500/20 bg-indigo-500/5 hover:bg-indigo-500/10",
   default:
     "text-muted-foreground/70 border-border bg-muted/30 hover:bg-muted/50",
 };
@@ -134,6 +138,7 @@ export const DEFAULT_SOURCE_CONFIGS: SourceConfig[] = [
   { source: "qq", enabled: false, visible: true },
   { source: "higequ", enabled: false, visible: true },
   { source: "jamendo", enabled: false, visible: false },
+  { source: "audius", enabled: false, visible: true },
 ];
 
 export type MusicSource =
@@ -148,6 +153,7 @@ export type MusicSource =
   | "qq"
   | "higequ"
   | "jamendo"
+  | "audius"
   | "fivesing"
   | "tk"
   | "wy"

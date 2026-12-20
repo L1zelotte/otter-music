@@ -32,7 +32,8 @@ if (import.meta.env.PROD) {
 registerRoute(
   ({ request }) => {
     // 代理备用线路 URL 不参与缓存（路径为 /proxy 的请求视为瞬时中转）
-    if (new URL(request.url, self.location.origin).pathname === "/proxy") {
+    const url = new URL(request.url, self.location.origin);
+    if (url.pathname === "/proxy" || url.hostname === "api.audius.co") {
       return false;
     }
 

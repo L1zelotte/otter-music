@@ -166,7 +166,7 @@ export function useAudioTrackLoader(
       // 音质切换静默跳过：重载只会带来多余请求与 loading 闪烁，音频流其实不变
       const skipQualityReload =
         qualityChanged &&
-        ["local", "bilibili", "podcast", "higequ", "jamendo"].includes(source);
+        ["local", "bilibili", "podcast", "higequ", "jamendo", "audius"].includes(source);
 
       // 无需重新加载的场景
       if (
