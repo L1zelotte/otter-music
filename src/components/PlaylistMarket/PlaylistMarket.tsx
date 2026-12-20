@@ -92,7 +92,7 @@ export function PlaylistMarket() {
           activeCategory === "featured" ? featuredTab : activeCategory;
         if (NON_BROWSE_CATEGORIES.has(category)) return null;
         const isToplist = category === "toplist";
-        const cacheKey = `market-playlist:v2:${category || "all"}:${isToplist ? 0 : offset}`;
+        const cacheKey = `market-playlist:v3:${category || "all"}:${isToplist ? 0 : offset}`;
 
         const res = await cachedFetch<MarketPlaylist[]>(
           cacheKey,
@@ -166,7 +166,7 @@ export function PlaylistMarket() {
 
   // Save search cache
   useEffect(() => {
-    if (searchQuery && search.items.length >= 0) {
+    if (searchQuery && !search.loading && !search.hasError) {
       saveSearchCache({
         query: searchQuery,
         items: search.items,
@@ -175,7 +175,7 @@ export function PlaylistMarket() {
       });
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery, search.items, search.offset, search.hasMore]);
+  }, [searchQuery, search.items, search.offset, search.hasMore, search.loading, search.hasError]);
 
   // Category switch
   useEffect(() => {
@@ -202,7 +202,7 @@ export function PlaylistMarket() {
     if (NON_BROWSE_CATEGORIES.has(activeCategory)) return;
 
     const snapshot = useMarketSession.getState().listSnapshots[snapshotKey];
-    if (snapshot) {
+    if (snapshot?.items.length) {
       browse.restore({
         items: snapshot.items,
         offset: snapshot.offset,
@@ -364,7 +364,9 @@ export function PlaylistMarket() {
                 </div>
 
                 <span className="text-xs text-muted-foreground/40 whitespace-nowrap shrink-0">
-                  共 {active.items.length} 个歌单
+                  {active.loading || (active.hasError && active.items.length === 0)
+                    ? null
+                    : `共 ${active.items.length} 个歌单`}
                 </span>
               </div>
             )}
@@ -411,6 +413,15 @@ export function PlaylistMarket() {
                   />
                 )}
 
+                {active.hasError && (
+                  <div role="status" className="my-6 flex items-center justify-center gap-3 text-sm text-muted-foreground">
+                    <span>歌单暂时加载失败</span>
+                    <Button variant="outline" size="sm" onClick={active.retry}>
+                      重试
+                    </Button>
+                  </div>
+                )}
+
                 <div
                   ref={active.observerTargetRef}
                   className="h-12 w-full mt-6 flex items-center justify-center opacity-80"
@@ -421,7 +432,7 @@ export function PlaylistMarket() {
                       <span>加载中...</span>
                     </div>
                   )}
-                  {!active.hasMore && active.items.length > 0 && (
+                  {!active.hasMore && !active.hasError && active.items.length > 0 && (
                     <span className="text-xs text-muted-foreground/50 tracking-wide uppercase">
                       没有更多了-_-
                     </span>

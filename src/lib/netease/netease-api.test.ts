@@ -80,6 +80,7 @@ describe("public Web catalog", () => {
 
   it("displays API-backed category, ranking, and search results without credentials", async () => {
     vi.stubEnv("DEV", false);
+    localStorage.setItem("otter_custom_api_url", JSON.stringify("https://old-backend.invalid"));
     const list = [{ id: 101, name: "Fixture playlist" }];
     const fetchMock = vi.fn()
       .mockResolvedValueOnce(Response.json({ data: { code: 200, playlists: list } }))
@@ -104,5 +105,32 @@ describe("public Web catalog", () => {
         expect.objectContaining({ method: "POST", credentials: "omit", body: JSON.stringify(body) })
       );
     });
+  });
+
+  it("does not treat an empty public front page as a successful catalog", async () => {
+    vi.stubEnv("DEV", false);
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(Response.json({ data: { code: 200, playlists: [] } }))
+      .mockResolvedValueOnce(Response.json({ data: { code: 200, playlists: [{ id: 102, name: "Recovered playlist" }] } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(getPlaylists()).rejects.toThrow("Empty NetEase front page catalog");
+    await expect(getPlaylists()).resolves.toMatchObject([{ id: "102" }]);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+  });
+
+  it("uses the configured public API if the site only serves static files", async () => {
+    vi.stubEnv("DEV", false);
+    localStorage.setItem("otter_custom_api_url", JSON.stringify("https://catalog.example"));
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response("<html></html>", { headers: { "Content-Type": "text/html" } }))
+      .mockResolvedValueOnce(Response.json({ data: { playlists: [{ id: 103, name: "Fallback playlist" }] } }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(getPlaylists("电子")).resolves.toMatchObject([{ id: "103" }]);
+    expect(fetchMock).toHaveBeenNthCalledWith(
+      2, "https://catalog.example/music-api/netease/playlists",
+      expect.objectContaining({ credentials: "omit" })
+    );
   });
 });

@@ -209,19 +209,29 @@ async function fetchLocalApi<T>(
   body?: Record<string, unknown>,
   credentials: RequestCredentials = "include"
 ): Promise<T> {
-  const localApiBase = getApiUrl();
-  const url = endpoint.startsWith("http")
-    ? endpoint
-    : `${localApiBase}${endpoint}`;
+  const apiBase = getApiUrl();
+  const isPublicCatalog = credentials === "omit" && !endpoint.startsWith("http");
+  const localApiBase = isPublicCatalog ? window.location.origin : apiBase;
+  const url = endpoint.startsWith("http") ? endpoint : `${localApiBase}${endpoint}`;
   const controller = new AbortController();
   const timer = window.setTimeout(() => controller.abort(), NETWORK_TIMEOUT_MS);
-  const res = await fetch(url, {
+  const request = (target: string) => fetch(target, {
     method: body ? "POST" : "GET",
     body: body ? JSON.stringify(body) : undefined,
     headers: body ? { "Content-Type": "application/json" } : undefined,
     credentials,
     signal: controller.signal,
-  }).finally(() => window.clearTimeout(timer));
+  });
+  const res = await (async () => {
+    const local = await request(url);
+    // Deployments with Pages Functions should not depend on a saved backend.
+    // A static-only deployment can still use its configured API.
+    const missingLocalFunction = local.status === 404 || local.status === 405 ||
+      (local.ok && local.headers.get("Content-Type")?.includes("text/html"));
+    return isPublicCatalog && missingLocalFunction && apiBase !== localApiBase
+      ? request(`${apiBase}${endpoint}`)
+      : local;
+  })().finally(() => window.clearTimeout(timer));
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.error || `Local API Error: ${res.status}`);
@@ -617,16 +627,19 @@ export const getToplist = async (
   cookie: string = ""
 ): Promise<MarketPlaylist[]> => {
   const finalCookie = resolveRequestCookie(cookie);
+  const isPublicWeb = !IS_NATIVE && !import.meta.env.DEV && !cookie;
   const res = await cachedFetch<MarketPlaylist[]>(
-    `netease:v2:toplist:${finalCookie.slice(-16)}`,
+    isPublicWeb ? "netease:public-web:v1:toplist" : `netease:v2:toplist:${finalCookie.slice(-16)}`,
     async () => {
-      if (!IS_NATIVE && !import.meta.env.DEV && !cookie) {
+      if (isPublicWeb) {
         const r = await fetchLocalApi<WrappedNeteaseResponse<{ list: Toplist[] }>>(
           "/music-api/netease/toplist",
           {},
           "omit"
         );
-        return r.data.list.map(toMarketPlaylistFromToplist);
+        const lists = r.data.list.map(toMarketPlaylistFromToplist);
+        if (lists.length === 0) throw new Error("Empty NetEase ranking catalog");
+        return lists;
       }
       const r = await requestWeapi<{ list: Toplist[] }>(
         `${BASE_URL}/weapi/toplist/detail`,
@@ -866,17 +879,22 @@ export const getPlaylists = (
   limit: number = 30,
   offset: number = 0,
   cookie: string = ""
-) =>
-  cachedFetch(
-    `netease:playlists:${cat}:${order}:${limit}:${offset}`,
+) => {
+  const isPublicWeb = !IS_NATIVE && !import.meta.env.DEV && !cookie;
+  return cachedFetch(
+    `netease:${isPublicWeb ? "public-web:v1:" : ""}playlists:${cat}:${order}:${limit}:${offset}`,
     async () => {
-      if (!IS_NATIVE && !import.meta.env.DEV && !cookie) {
+      if (isPublicWeb) {
         const res = await fetchLocalApi<WrappedNeteaseResponse<{ playlists: UserPlaylist[] }>>(
           "/music-api/netease/playlists",
           { cat, order, limit, offset },
           "omit"
         );
-        return res.data.playlists.map(toMarketPlaylistFromUserPlaylist);
+        const playlists = res.data.playlists.map(toMarketPlaylistFromUserPlaylist);
+        if (cat === "全部" && offset === 0 && playlists.length === 0) {
+          throw new Error("Empty NetEase front page catalog");
+        }
+        return playlists;
       }
       const finalCookie = resolveRequestCookie(cookie);
       const res = await requestWeapi<{ playlists: UserPlaylist[] }>(
@@ -888,6 +906,7 @@ export const getPlaylists = (
     },
     TTL_SHORT // 广场分类歌单变动较快
   );
+};
 
 export const searchSuggest = (keyword: string, cookie: string = "") =>
   cachedFetch<SearchSuggestResult>(

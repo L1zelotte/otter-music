@@ -21,10 +21,12 @@ export interface UsePaginationResult<T> {
   items: T[];
   loading: boolean;
   fetching: boolean;
+  hasError: boolean;
   hasMore: boolean;
   offset: number;
   observerTargetRef: React.RefObject<HTMLDivElement | null>;
   reset: () => void;
+  retry: () => void;
   restore: (data: { items: T[]; offset: number; hasMore: boolean }) => void;
 }
 
@@ -38,15 +40,19 @@ export function usePagination<T>({
   const [items, setItems] = useState<T[]>([]);
   const [loading, setLoading] = useState(true);
   const [fetching, setFetching] = useState(false);
+  const [hasError, setHasError] = useState(false);
   const [hasMore, setHasMore] = useState(true);
   const [offset, setOffset] = useState(0);
   const observerTargetRef = useRef<HTMLDivElement>(null);
   const fetchingRef = useRef(false);
+  const requestIdRef = useRef(0);
 
   const fetchPage = useCallback(
-    async (currentOffset: number) => {
-      if (fetchingRef.current) return;
+    async (currentOffset: number, replacePending = false) => {
+      if (fetchingRef.current && !replacePending) return;
+      const requestId = ++requestIdRef.current;
       fetchingRef.current = true;
+      setHasError(false);
 
       if (currentOffset === 0) {
         setLoading(true);
@@ -56,6 +62,7 @@ export function usePagination<T>({
 
       try {
         const result = await adapter.fetch(currentOffset);
+        if (requestId !== requestIdRef.current) return;
         if (result) {
           setItems((prev) => {
             const existingIds = new Set(prev.map(getId));
@@ -71,12 +78,16 @@ export function usePagination<T>({
           setHasMore(false);
         }
       } catch (err) {
+        if (requestId !== requestIdRef.current) return;
         onError?.(err, currentOffset);
+        setHasError(true);
         setHasMore(false);
       } finally {
-        setLoading(false);
-        setFetching(false);
-        fetchingRef.current = false;
+        if (requestId === requestIdRef.current) {
+          setLoading(false);
+          setFetching(false);
+          fetchingRef.current = false;
+        }
       }
     },
     [adapter, getId, onError]
@@ -85,10 +96,15 @@ export function usePagination<T>({
   const reset = useCallback(() => {
     setOffset(0);
     setHasMore(true);
-    fetchPage(0);
+    void fetchPage(0, true);
   }, [fetchPage]);
 
+  const retry = useCallback(() => {
+    void fetchPage(offset);
+  }, [fetchPage, offset]);
+
   const loadNext = useCallback(() => {
+    if (fetchingRef.current) return;
     const nextOffset = offset + pageSize;
     setOffset(nextOffset);
     fetchPage(nextOffset);
@@ -114,6 +130,9 @@ export function usePagination<T>({
 
   const restore = useCallback(
     (data: { items: T[]; offset: number; hasMore: boolean }) => {
+      ++requestIdRef.current;
+      fetchingRef.current = false;
+      setHasError(false);
       setItems(data.items);
       setOffset(data.offset);
       setHasMore(data.hasMore);
@@ -127,10 +146,12 @@ export function usePagination<T>({
     items,
     loading,
     fetching,
+    hasError,
     hasMore,
     offset,
     observerTargetRef,
     reset,
+    retry,
     restore,
   };
 }
