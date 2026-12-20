@@ -391,6 +391,27 @@ describe("useAudioTrackLoader", () => {
     cleanup();
   });
 
+  it("allows an Audius CDN response after the usual Web deadline", async () => {
+    vi.useFakeTimers();
+    useMusicStore.setState({ queue: [{ ...TRACK, source: "audius" }] });
+    const { audio, cleanup } = await setup((element) => {
+      element.load = vi.fn(() => {
+        setTimeout(() => element.dispatchEvent(new Event("canplay")), 13000);
+      });
+    });
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12000);
+    });
+    expect(audio.play).not.toHaveBeenCalled();
+    expect(useMusicStore.getState().isLoading).toBe(true);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000);
+    });
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    expect(useMusicStore.getState().isLoading).toBe(false);
+    cleanup();
+  });
+
   it("bounds a stalled Web play promise after media is ready", async () => {
     vi.useFakeTimers();
     const { audio, cleanup } = await setup((a) => {

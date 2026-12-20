@@ -15,6 +15,9 @@ import { IS_NATIVE } from "@/lib/api/config";
 
 const AUDIO_READY_TIMEOUT = 8000;
 const WEB_PLAYBACK_TIMEOUT = 12000;
+// Audius can make two CDN redirects before returning the first audio bytes.
+const AUDIUS_READY_TIMEOUT = 22000;
+const AUDIUS_WEB_PLAYBACK_TIMEOUT = 25000;
 
 function waitForWebAttempt<T>(start: () => Promise<T>, signal: AbortSignal) {
   const run = async () => start();
@@ -205,7 +208,11 @@ export function useAudioTrackLoader(
           audio.src = audioUrl;
           audio.load();
         }
-        await waitForAudioReady(audio, AUDIO_READY_TIMEOUT, webSignal);
+        await waitForAudioReady(
+          audio,
+          webSignal && source === "audius" ? AUDIUS_READY_TIMEOUT : AUDIO_READY_TIMEOUT,
+          webSignal
+        );
         if (webSignal?.aborted) throw webSignal.reason;
         audio.currentTime = resumeTime;
         audio.playbackRate = getState().playbackSpeed;
@@ -308,7 +315,7 @@ export function useAudioTrackLoader(
       const timer = webController
         ? setTimeout(
             () => webController.abort(new Error("WEB_PLAYBACK_TIMEOUT")),
-            WEB_PLAYBACK_TIMEOUT
+            source === "audius" ? AUDIUS_WEB_PLAYBACK_TIMEOUT : WEB_PLAYBACK_TIMEOUT
           )
         : undefined;
 
