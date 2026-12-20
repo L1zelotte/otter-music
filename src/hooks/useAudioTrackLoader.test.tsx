@@ -2,6 +2,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { createRoot } from "react-dom/client";
 import { act } from "react";
 import { useAudioTrackLoader } from "./useAudioTrackLoader";
+import { useAudioPlaybackControl } from "./useAudioPlaybackControl";
+import { handleAutoMatch } from "@/lib/audio-match";
 import { useMusicStore } from "@/store/music-store";
 import { useOfflineStore } from "@/store/offline-store";
 import { useUrlCacheStore } from "@/store/url-cache-store";
@@ -27,8 +29,9 @@ vi.mock("@/lib/api", () => ({
   getProxyUrl: vi.fn((url: string) => url),
 }));
 
+const platform = vi.hoisted(() => ({ native: false }));
 vi.mock("@/lib/api/config", () => ({
-  IS_NATIVE: false,
+  get IS_NATIVE() { return platform.native; },
 }));
 
 vi.mock("@/lib/audio-match", () => ({
@@ -93,7 +96,9 @@ describe("useAudioTrackLoader", () => {
     (
       globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
     ).IS_REACT_ACT_ENVIRONMENT = true;
+    vi.restoreAllMocks();
     vi.clearAllMocks();
+    platform.native = false;
 
     useMusicStore.setState({
       queue: [TRACK],
@@ -118,10 +123,14 @@ describe("useAudioTrackLoader", () => {
   });
 
   afterEach(() => {
+    vi.useRealTimers();
     document.body.innerHTML = "";
   });
 
-  const setup = async (audioOverrides?: (audio: HTMLAudioElement) => void) => {
+  const setup = async (
+    audioOverrides?: (audio: HTMLAudioElement) => void,
+    withPlaybackControl = false
+  ) => {
     const audio = createAudio();
     audioOverrides?.(audio);
 
@@ -129,11 +138,15 @@ describe("useAudioTrackLoader", () => {
     document.body.appendChild(container);
     const root = createRoot(container);
 
+    const audioRef = { current: audio };
+    const switchingRef = { current: false };
+    const recordedRef = { current: false };
+    const inactiveAudioRef = { current: null };
     function TestHarness() {
-      useAudioTrackLoader(
-        { current: audio },
-        { current: false },
-        { current: false }
+      useAudioTrackLoader(audioRef, switchingRef, recordedRef);
+      useAudioPlaybackControl(
+        withPlaybackControl ? audioRef : inactiveAudioRef,
+        switchingRef
       );
       return null;
     }
@@ -159,6 +172,7 @@ describe("useAudioTrackLoader", () => {
 
     expect(resolveTrackUrl).toHaveBeenCalledWith(TRACK, 320, {
       forceRefresh: false,
+      signal: expect.any(AbortSignal),
     });
     cleanup();
   });
@@ -178,6 +192,7 @@ describe("useAudioTrackLoader", () => {
 
     expect(resolveTrackUrl).toHaveBeenNthCalledWith(2, TRACK, 320, {
       forceRefresh: true,
+      signal: expect.any(AbortSignal),
     });
     cleanup();
   });
@@ -213,7 +228,8 @@ describe("useAudioTrackLoader", () => {
     cleanup();
   });
 
-  it("requestId 失效（被恢复流程取代）时，失效缓存清理仍执行", async () => {
+  it("native: requestId 失效（被恢复流程取代）时，失效缓存清理仍执行", async () => {
+    platform.native = true;
     let resolveFirst!: (v: { url: string }) => void;
     vi.mocked(resolveTrackUrl)
       .mockImplementationOnce(() => new Promise((res) => (resolveFirst = res)))
@@ -251,7 +267,8 @@ describe("useAudioTrackLoader", () => {
     cleanup();
   });
 
-  it("网络层播放失败时回退代理线路，且不重复请求 URL", async () => {
+  it("native: 网络层播放失败时回退代理线路，且不重复请求 URL", async () => {
+    platform.native = true;
     const PROXY_URL = "https://proxy.example.com/audio";
     vi.mocked(getProxyUrl).mockReturnValueOnce(PROXY_URL);
 
@@ -320,7 +337,74 @@ describe("useAudioTrackLoader", () => {
     expect(resolveTrackUrl).toHaveBeenCalledTimes(2);
     expect(resolveTrackUrl).toHaveBeenLastCalledWith(TRACK, 128, {
       forceRefresh: false,
+      signal: expect.any(AbortSignal),
     });
     cleanup();
   });
+
+  it("bounds Web URL resolution, keeps the selected song, and offers a working retry", async () => {
+    vi.useFakeTimers();
+    const next = { ...TRACK, id: "next-track" };
+    useMusicStore.setState({
+      queue: [TRACK, next],
+      enableAutoMatch: true,
+      maxConsecutiveFailures: 3,
+    });
+    let completeLate!: (result: { url: string }) => void;
+    vi.mocked(resolveTrackUrl).mockImplementationOnce(
+      () => new Promise((resolve) => { completeLate = resolve; })
+    );
+    const { audio, cleanup } = await setup(undefined, true);
+    expect(useMusicStore.getState().isLoading).toBe(true);
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12000);
+    });
+
+    expect(useMusicStore.getState()).toMatchObject({
+      isLoading: false,
+      isPlaying: false,
+      currentIndex: 0,
+      currentAudioUrl: null,
+    });
+    expect(handleAutoMatch).not.toHaveBeenCalled();
+    expect(getProxyUrl).not.toHaveBeenCalled();
+    expect(toast.error).toHaveBeenCalledWith(
+      expect.stringContaining("点播放重试"),
+      { id: "web-playback-failed" }
+    );
+    expect(vi.mocked(resolveTrackUrl).mock.calls[0][2]?.signal?.aborted).toBe(true);
+
+    await act(async () => {
+      completeLate({ url: MOCK_URL_2 });
+      await drainMicrotasks();
+    });
+    expect(audio.play).not.toHaveBeenCalled();
+
+    await act(async () => {
+      useMusicStore.getState().togglePlay();
+      await drainMicrotasks();
+    });
+    expect(resolveTrackUrl).toHaveBeenCalledTimes(2);
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    expect(useMusicStore.getState().currentAudioUrl).toBe(MOCK_URL);
+    cleanup();
+  });
+
+  it("bounds a stalled Web play promise after media is ready", async () => {
+    vi.useFakeTimers();
+    const { audio, cleanup } = await setup((a) => {
+      a.play = vi.fn(() => new Promise<void>(() => {}));
+    });
+    expect(audio.play).toHaveBeenCalledTimes(1);
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(12000);
+    });
+    expect(useMusicStore.getState()).toMatchObject({
+      isLoading: false, isPlaying: false, currentAudioUrl: null,
+    });
+    expect(audio.hasAttribute("src")).toBe(false);
+    cleanup();
+  });
+
 });

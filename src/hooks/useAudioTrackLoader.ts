@@ -14,6 +14,20 @@ import { resolveTrackUrl } from "@/lib/audio-resolver";
 import { IS_NATIVE } from "@/lib/api/config";
 
 const AUDIO_READY_TIMEOUT = 8000;
+const WEB_PLAYBACK_TIMEOUT = 12000;
+
+function waitForWebAttempt<T>(start: () => Promise<T>, signal: AbortSignal) {
+  const run = async () => start();
+  let onAbort: (() => void) | undefined;
+  const canceled = new Promise<never>((_resolve, reject) => {
+    onAbort = () => reject(signal.reason);
+    if (signal.aborted) onAbort();
+    else signal.addEventListener("abort", onAbort, { once: true });
+  });
+  return Promise.race([canceled, run()]).finally(() => {
+    if (onAbort) signal.removeEventListener("abort", onAbort);
+  });
+}
 type FallbackStage = "none" | "proxy" | "final";
 
 /** 校验歌曲在当前网络/缓存状态下是否可播 */
@@ -56,16 +70,26 @@ function findNextPlayableTrack(
 /** 将音频加载事件封装为 Promise */
 function waitForAudioReady(
   audio: HTMLAudioElement,
-  timeout = AUDIO_READY_TIMEOUT
+  timeout = AUDIO_READY_TIMEOUT,
+  signal?: AbortSignal
 ): Promise<void> {
+  if (signal?.aborted) return Promise.reject(signal.reason);
+  if (signal && audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA) {
+    return Promise.resolve();
+  }
   return new Promise((resolve, reject) => {
     const cleanup = () => {
       audio.removeEventListener("canplay", onReady);
       audio.removeEventListener("loadedmetadata", onReady);
       audio.removeEventListener("error", onError);
+      signal?.removeEventListener("abort", onAbort);
       clearTimeout(timer);
     };
 
+    const onAbort = () => {
+      cleanup();
+      reject(signal?.reason);
+    };
     const onReady = () => {
       cleanup();
       resolve();
@@ -86,6 +110,7 @@ function waitForAudioReady(
     audio.addEventListener("canplay", onReady, { once: true });
     audio.addEventListener("loadedmetadata", onReady, { once: true });
     audio.addEventListener("error", onError, { once: true });
+    signal?.addEventListener("abort", onAbort, { once: true });
   });
 }
 
@@ -125,6 +150,8 @@ export function useAudioTrackLoader(
     const getState = useMusicStore.getState;
     const requestId = ++requestIdRef.current;
     const trackKey = buildUrlCacheKey(source, trackId, urlId, quality);
+    const webController = IS_NATIVE ? undefined : new AbortController();
+    const webSignal = webController?.signal;
 
     const loadAudio = async () => {
       const audio = audioRef.current!;
@@ -178,7 +205,8 @@ export function useAudioTrackLoader(
           audio.src = audioUrl;
           audio.load();
         }
-        await waitForAudioReady(audio);
+        await waitForAudioReady(audio, AUDIO_READY_TIMEOUT, webSignal);
+        if (webSignal?.aborted) throw webSignal.reason;
         audio.currentTime = resumeTime;
         audio.playbackRate = getState().playbackSpeed;
         await audio.play();
@@ -194,8 +222,11 @@ export function useAudioTrackLoader(
         const result = await resolveTrackUrl(
           currentTrack,
           parseInt(quality, 10),
-          { forceRefresh: isRecovery }
+          webSignal
+            ? { forceRefresh: isRecovery, signal: webSignal }
+            : { forceRefresh: isRecovery }
         );
+        if (webSignal?.aborted) throw webSignal.reason;
         // 同步到 remoteUrlRef 以支持代理备用线路容灾
         if (result.url && !result.dlKey) {
           remoteUrlRef.current = result.url;
@@ -203,8 +234,11 @@ export function useAudioTrackLoader(
         return result;
       };
 
-      try {
+      const playbackAttempt = async () => {
         const { url: primaryUrl, dlKey } = await resolveOptimalUrl();
+        if (webSignal?.aborted) throw webSignal.reason;
+
+        if (webSignal && !primaryUrl) throw new Error("EMPTY_URL");
 
         // 离线无资源容灾跳过
         if (!primaryUrl && !navigator.onLine && source !== "local") {
@@ -223,6 +257,11 @@ export function useAudioTrackLoader(
             );
             state.setIsPlaying(false);
           }
+          return;
+        }
+
+        if (webSignal) {
+          await play(primaryUrl);
           return;
         }
 
@@ -264,7 +303,20 @@ export function useAudioTrackLoader(
 
           throw err;
         }
+      };
+
+      const timer = webController
+        ? setTimeout(
+            () => webController.abort(new Error("WEB_PLAYBACK_TIMEOUT")),
+            WEB_PLAYBACK_TIMEOUT
+          )
+        : undefined;
+
+      try {
+        if (webSignal) await waitForWebAttempt(playbackAttempt, webSignal);
+        else await playbackAttempt();
       } catch (err: unknown) {
+        if (webSignal && requestId !== requestIdRef.current) return;
         // 清理失效缓存（置于 requestId 守卫前：audio error 触发的恢复流程
         // 会使本请求失效，但失效缓存仍需删除，避免恢复/重试再次命中死链）
         useOfflineStore.getState().removeRecord(trackId);
@@ -279,6 +331,24 @@ export function useAudioTrackLoader(
           err,
           { trackId, source, urlId }
         );
+
+        if (webSignal) {
+          // Stop on this song. Do not automatically substitute or proxy it.
+          remoteUrlRef.current = null;
+          audio.pause();
+          audio.removeAttribute("src");
+          audio.load();
+          getState().setCurrentAudioUrl(null);
+          getState().setIsPlaying(false);
+          useSourceQualityStore.getState().recordFail(source);
+          toast.error(
+            (err as Error)?.name === "NotAllowedError"
+              ? "浏览器阻止了播放，请点击播放重试。"
+              : "当前音源暂不可播放。请点播放重试，或选择其他可用音源。",
+            { id: "web-playback-failed" }
+          );
+          return;
+        }
 
         // 自动匹配容灾
         if (getState().enableAutoMatch) {
@@ -311,6 +381,7 @@ export function useAudioTrackLoader(
           getState().skipToNext();
         }
       } finally {
+        clearTimeout(timer);
         if (requestId === requestIdRef.current) {
           isSwitchingTrackRef.current = false;
           getState().setIsLoading(false);
@@ -328,6 +399,7 @@ export function useAudioTrackLoader(
 
     return () => {
       if (requestId === requestIdRef.current) requestIdRef.current++;
+      webController?.abort();
     };
   }, [
     currentTrack?.id,

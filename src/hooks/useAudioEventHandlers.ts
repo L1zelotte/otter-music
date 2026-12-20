@@ -9,6 +9,7 @@ import { MediaSession } from "@jofr/capacitor-media-session";
 import toast from "react-hot-toast";
 import { handleAutoMatch, isNeteaseSampleClip } from "@/lib/audio-match";
 import { logger } from "@/lib/logger";
+import { IS_NATIVE } from "@/lib/api/config";
 
 const PAUSE_CONFIRM_DELAY_MS = 200;
 const MAX_AUTO_MATCH_PER_TRACK = 3;
@@ -70,6 +71,7 @@ export function useAudioEventHandlers(
 
         // 检测网易云试听片段（音频时长可能是浮点型）
         if (
+          IS_NATIVE &&
           state.enableAutoMatch &&
           track?.source === "_netease" &&
           isNeteaseSampleClip(duration, audio.src)
@@ -182,6 +184,9 @@ export function useAudioEventHandlers(
 
       error: () => {
         clearPauseTimer();
+        // A Web load owns its own error handling and deadline; starting a
+        // second request here can restart a stalled or failed source.
+        if (!IS_NATIVE && (isSwitchingTrackRef.current || !audio.src)) return;
         const state = getMusicState();
 
         if (!recoveryAttemptedRef.current && state.queue.length > 0) {
@@ -198,8 +203,8 @@ export function useAudioEventHandlers(
         }
       },
 
-      loadstart: () => toggleLoading(true),
-      waiting: () => toggleLoading(true),
+      loadstart: () => toggleLoading(IS_NATIVE || Boolean(audio.src)),
+      waiting: () => toggleLoading(IS_NATIVE || Boolean(audio.src)),
       canplay: () => toggleLoading(false),
       playing: () => {
         clearPauseTimer();

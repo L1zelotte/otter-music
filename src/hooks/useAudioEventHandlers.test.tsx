@@ -28,6 +28,12 @@ vi.mock("react-hot-toast", () => ({
   },
 }));
 
+const platform = vi.hoisted(() => ({ native: false }));
+vi.mock("@/lib/api/config", async (importOriginal) => ({
+  ...await importOriginal<typeof import("@/lib/api/config")>(),
+  get IS_NATIVE() { return platform.native; },
+}));
+
 vi.mock("@/lib/audio-match", () => ({
   handleAutoMatch: vi.fn(),
   isNeteaseSampleClip: (duration: number, src: string) =>
@@ -426,6 +432,7 @@ describe("useAudioEventHandlers offline stream cache recording", () => {
 
 describe("useAudioEventHandlers passive auto match abort", () => {
   beforeEach(() => {
+    platform.native = true;
     (
       globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }
     ).IS_REACT_ACT_ENVIRONMENT = true;
@@ -494,6 +501,16 @@ describe("useAudioEventHandlers passive auto match abort", () => {
 
     return { audio, cleanup };
   };
+
+  it("leaves preview clips alone on Web even if auto match is enabled in saved settings", () => {
+    platform.native = false;
+    const { audio, cleanup } = setup();
+    Object.defineProperty(audio, "duration", { configurable: true, value: 30 });
+    audio.src = "https://example.com/sample.mp3";
+    audio.dispatchEvent(new Event("durationchange"));
+    expect(handleAutoMatch).not.toHaveBeenCalled();
+    cleanup();
+  });
 
   it("triggers auto match with abort check on netease sample clip", () => {
     const { audio, cleanup } = setup();

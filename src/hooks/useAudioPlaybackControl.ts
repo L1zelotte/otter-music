@@ -1,6 +1,7 @@
 import { useEffect } from "react";
 import { useMusicStore } from "@/store/music-store";
 import { logger } from "@/lib/logger";
+import { IS_NATIVE } from "@/lib/api/config";
 
 export function useAudioPlaybackControl(
   audioRef: React.RefObject<HTMLAudioElement | null>,
@@ -19,7 +20,13 @@ export function useAudioPlaybackControl(
     }
 
     if (isSwitchingTrackRef.current) return;
-    if (!audio.src) return;
+    if (!audio.src) {
+      const state = useMusicStore.getState();
+      if (!IS_NATIVE && state.queue[state.currentIndex]) {
+        state.incrementUrlRecoveryKey();
+      }
+      return;
+    }
     if (audio.paused) {
       audio.play().catch((e) => {
         logger.error("useAudioPlaybackControl", "Resume play failed", e);

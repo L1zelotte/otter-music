@@ -16,14 +16,19 @@ async function resolveRemoteAudioUrl(
   trackId: string,
   source: MusicSource,
   quality: number,
-  forceRefresh = false
+  forceRefresh = false,
+  signal?: AbortSignal
 ): Promise<string> {
-  const maxRetries = navigator.onLine ? 2 : 0;
+  // The interactive Web attempt has its own deadline and must not repeat a
+  // failing provider. Background preloading and native keep their policy.
+  const maxRetries = !signal && navigator.onLine ? 2 : 0;
   return retry(
     async () => {
+      if (signal?.aborted) throw signal.reason;
       const url = await musicApi.getUrl(trackId, source, quality, {
         forceRefresh,
       });
+      if (signal?.aborted) throw signal.reason;
       if (!url) throw new Error("EMPTY_URL");
       return url;
     },
@@ -43,11 +48,13 @@ async function resolveRemoteAudioUrl(
 export async function resolveTrackUrl(
   track: MusicTrack,
   quality: number,
-  options?: { forceRefresh?: boolean }
+  options?: { forceRefresh?: boolean; signal?: AbortSignal }
 ): Promise<{ url: string; dlKey?: string }> {
   const { id: trackId, source, url_id: urlId } = track;
   const trackKey = buildUrlCacheKey(source, trackId, urlId, String(quality));
   const forceRefresh = options?.forceRefresh ?? false;
+  const signal = options?.signal;
+  if (signal?.aborted) throw signal.reason;
 
   // Native 本地下载资源
   if (IS_NATIVE && source !== "local") {
@@ -89,8 +96,10 @@ export async function resolveTrackUrl(
     queryId || "",
     source,
     quality,
-    forceRefresh
+    forceRefresh,
+    signal
   );
+  if (signal?.aborted) throw signal.reason;
   cacheStore.set(trackKey, remoteUrl);
   // 强刷成功后回写 stream-cache 快照，否则下次播放仍会命中其中的过期 URL
   if (
